@@ -30,5 +30,16 @@
         "title": "Connect to Muse"
       }
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "fixed_session": "Use one fixed side chat for all Assist conversations"
+        },
+        "description": "By default each Assist conversation opens its own Muse side chat. Enable this to route every conversation into a single side chat instead, so voice requests do not keep creating new chats.",
+        "title": "Muse Conversation options"
+      }
+    }
   }
 }

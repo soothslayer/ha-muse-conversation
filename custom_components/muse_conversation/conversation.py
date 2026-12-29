@@ -14,7 +14,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import intent
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .const import CONF_FIXED_SESSION, DOMAIN
 from .muse_client import MuseAPIError, MuseClient
 
 
@@ -57,11 +57,15 @@ class MuseConversationEntity(conversation.ConversationEntity):
         """Wait for a correlated Muse reply and hand it to Assist's TTS stage."""
         # HA IDs need not satisfy Muse's side-chat rules. A stable mapping keeps
         # follow-ups together without silently routing invalid IDs to main chat.
-        session_id = str(
-            uuid5(
-                NAMESPACE_URL, f"muse:{self._entry.entry_id}:{chat_log.conversation_id}"
-            )
-        )
+        # With the fixed-session option, every Assist conversation shares one
+        # side chat instead of opening a new one each time. The id is derived
+        # from the config entry so each installation gets its own; it must be
+        # UUID-shaped, as Muse refuses arbitrary session ids on subscribe.
+        if self._entry.options.get(CONF_FIXED_SESSION):
+            session_seed = f"muse:{self._entry.entry_id}:fixed"
+        else:
+            session_seed = f"muse:{self._entry.entry_id}:{chat_log.conversation_id}" 
+        session_id = str(uuid5(NAMESPACE_URL, session_seed))    
         try:
             reply = await self._client.async_send_message(
                 user_input.text, session_id, wait_for_reply=True
