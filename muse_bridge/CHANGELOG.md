@@ -1,3 +1,8 @@
+# 0.3.14
+
+- Accept Bluetooth bonding from the connected setup peer, so Android phones
+  that pair before writing the GATT setup characteristic can complete setup.
+
 # 0.3.3
 
 - Support private migration of an existing stopped gadget pairing.

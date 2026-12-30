@@ -29,11 +29,15 @@ remains enabled. Pairing credentials survive restarts in private `/data`.
 The app publishes only a local Unix socket; it has no HTTP port and cannot
 execute shell/file commands for Muse.
 
-During setup, a temporary BlueZ agent handles iPhone Bluetooth pairing only
-for the peer writing the Muse GATT setup characteristic. It rejects unrelated
-services and devices, does not mark phones trusted, and restores the adapter's
-pairability settings when setup ends. iPhone pairing, credential provisioning, and Muse registration have been
-verified on HA OS 18.3. Discovery alone does not prove setup completed.
+During setup, a temporary BlueZ agent handles phone Bluetooth pairing only
+for the peer connected to the setup advertisement or writing the Muse GATT
+setup characteristic. Android bonds before its first GATT write, while iOS
+may bond after its application-level confirmation, so both peers are
+accepted during the setup window. It rejects unrelated services and devices,
+does not mark phones trusted, and restores the adapter's pairability settings
+when setup ends. iPhone pairing, credential provisioning, and Muse
+registration have been verified on HA OS 18.3. Discovery alone does not prove
+setup completed.
 
 For private credential migration, a token file at
 `/share/muse-conversation/sdk_token` is imported into private app data and

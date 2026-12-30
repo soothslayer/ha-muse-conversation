@@ -39,7 +39,7 @@ index 03da07e..900474b 100644
 +
 +
 +class SetupPairingAgent(dbus.service.Object):
-+    """Accept iOS bonding only from the current Muse GATT setup peer."""
++    """Accept phone bonding only from the connected or active setup peer."""
 +
 +    def __init__(self, bus, accepts_peer: Callable[[str], bool]) -> None:
 +        self._accepts_peer = accepts_peer
@@ -76,16 +76,17 @@ index 03da07e..900474b 100644
  class Application(dbus.service.Object):
      def __init__(self, bus: dbus.SystemBus) -> None:
          self.services: list[Service] = []
-@@ -217,6 +261,8 @@ class BleServer:
+@@ -217,6 +261,9 @@ class BleServer:
          self._adapter_path = ""
          self._saved_adapter: dict = {}
          self._tx: Characteristic | None = None
 +        self._agent = None
 +        self._agent_registered = False
++        self._connected_device_path: str | None = None
  
      # -- Transport --------------------------------------------------------------
  
-@@ -241,11 +287,26 @@ class BleServer:
+@@ -241,11 +288,26 @@ class BleServer:
          bus = self._bus = dbus.SystemBus()
          self._adapter_path = _find_adapter(bus)
          adapter = dbus.Interface(bus.get_object(BLUEZ_SERVICE, self._adapter_path), DBUS_PROP_IFACE)
@@ -97,8 +98,8 @@ index 03da07e..900474b 100644
          # The phone reads the GAP name as well as the advertised one.
          adapter.Set(ADAPTER_IFACE, "Alias", dbus.String(self._local_name))
 -        adapter.Set(ADAPTER_IFACE, "Pairable", dbus.Boolean(False))
-+        # iOS may bond after its application-level confirmation. Scope the
-+        # agent to this setup window and the peer that wrote our GATT RX.
++        # Android may bond before its first GATT write; iOS may bond after
++        # its confirmation. Scope the agent to this setup window and peer.
 +        self._agent = SetupPairingAgent(bus, self._accepts_pairing_peer)
 +        agent_manager = dbus.Interface(bus.get_object(BLUEZ_SERVICE, "/org/bluez"), AGENT_MANAGER_IFACE)
 +        try:
@@ -110,31 +111,36 @@ index 03da07e..900474b 100644
 +        except Exception:
 +            self._teardown()
 +            raise
-+        log.info("iPhone Bluetooth pairing agent ready for the active Muse setup peer")
++        log.info("Bluetooth pairing agent ready for the connected setup peer")
  
          app = Application(bus)
          service = Service(bus, 0, SERVICE_UUID)
-@@ -291,6 +352,10 @@ class BleServer:
+@@ -291,6 +353,10 @@ class BleServer:
  
      # -- Internals (GLib thread) ------------------------------------------------
  
 +    def _accepts_pairing_peer(self, path: str) -> bool:
 +        with self._lock:
-+            return self._device_path is not None and self._device_path == path
++            return path in (self._device_path, self._connected_device_path)
 +
      def _handle_write(self, value: bytes, options: dict) -> None:
          with self._lock:
              if "mtu" in options and int(options["mtu"]) != self._mtu:
-@@ -303,7 +368,7 @@ class BleServer:
+@@ -303,7 +369,12 @@ class BleServer:
      def _handle_device_change(self, interface, changed, invalidated, path=None):
          if "Connected" in changed:
              log.info("device %s %s", path, "connected" if changed["Connected"] else "disconnected")
++        if "Connected" in changed and bool(changed["Connected"]):
++            with self._lock:
++                self._connected_device_path = str(path)
 -        if changed.get("Connected") is False:
 +        if "Connected" in changed and not bool(changed["Connected"]):
              with self._lock:
++                if self._connected_device_path == path:
++                    self._connected_device_path = None
                  ours = self._device_path in (None, path)
                  if ours:
-@@ -330,6 +395,12 @@ class BleServer:
+@@ -330,6 +401,12 @@ class BleServer:
      def _teardown(self) -> None:
          bus = self._bus
          adapter_obj = bus.get_object(BLUEZ_SERVICE, self._adapter_path)
@@ -654,7 +660,7 @@ new file mode 100644
 index 0000000..f4a39bf
 --- /dev/null
 +++ b/linux/tests/test_ble_server.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,70 @@
 +"""Exercise BlueZ callbacks without a Linux D-Bus installation."""
 +import importlib.util
 +from pathlib import Path
@@ -707,6 +713,25 @@ index 0000000..f4a39bf
 +    with pytest.raises(ble.PairingRejected):
 +        agent.AuthorizeService("/phone", "unrelated-service")
 +
++
++def test_agent_accepts_connected_peer_before_setup_write(ble):
++    # Android bonds before writing the GATT RX characteristic, unlike iOS.
++    server = ble.BleServer("test", Mock(), Mock())
++    agent = ble.SetupPairingAgent(None, server._accepts_pairing_peer)
++    with pytest.raises(ble.PairingRejected):
++        agent.RequestAuthorization("/phone")
++    server._handle_device_change(ble.DEVICE_IFACE, {"Connected": 1}, [], path="/phone")
++    agent.RequestAuthorization("/phone")
++    agent.RequestConfirmation("/phone", 123456)
++    agent.AuthorizeService("/phone", ble.SERVICE_UUID)
++    with pytest.raises(ble.PairingRejected):
++        agent.RequestAuthorization("/other")
++    with pytest.raises(ble.PairingRejected):
++        agent.AuthorizeService("/phone", "unrelated-service")
++    server._handle_device_change(ble.DEVICE_IFACE, {"Connected": 0}, [], path="/phone")
++    with pytest.raises(ble.PairingRejected):
++        agent.RequestAuthorization("/phone")
+
 +
 +def test_dbus_boolean_disconnect_revokes_peer(ble):
 +    disconnect = Mock()
